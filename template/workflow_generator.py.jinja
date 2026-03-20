@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""
+Pegasus WMS Workflow Generator
+Project : {{ project_name }}
+Author  : {{ author_name }} <{{ author_email }}>
+Version : {{ version }}
+
+Run:
+    python3 workflow_generator.py
+
+Then submit:
+    pegasus-plan --conf pegasus.conf --dax workflow.yml \
+                 --dir submit --output-site local --submit
+"""
+
+import os, sys
+
+try:
+    from Pegasus.api import (
+        Workflow, Job, File,
+        ReplicaCatalog, TransformationCatalog, Transformation,
+        SiteCatalog, Site, Directory, FileServer, Operation,
+        {% if use_docker %}Container, ContainerType,{% endif %}
+        Namespace, Arch, OS,
+    )
+except ImportError:
+    sys.exit("❌  pegasus-wms not installed.\n    Run: pip install pegasus-wms")
+
+# ── Paths ──────────────────────────────────────────────────────────────────────
+BASE_DIR   = os.path.abspath(os.path.dirname(__file__))
+INPUT_DIR  = os.path.join(BASE_DIR, "data", "input")
+OUTPUT_DIR = os.path.join(BASE_DIR, "data", "output")
+BIN_DIR    = os.path.join(BASE_DIR, "bin")
+
+# ── Settings ───────────────────────────────────────────────────────────────────
+WORKFLOW_NAME = "{{ project_slug }}"
+MAX_RETRIES   = {{ max_retries }}
+REQ_CPUS      = "{{ request_cpus }}"
+REQ_MEM       = "{{ request_memory }}"
+REQ_DISK      = "{{ request_disk }}"
+{% if use_docker %}
+DOCKER_IMAGE  = "{{ docker_registry }}/{{ docker_image_name }}:{{ version }}"
+{% endif %}
+
+# ── 1. Replica Catalog ────────────────────────────────────────────────────────
+rc = ReplicaCatalog()
+
+{% if data_input_mode == "folder" and data_folder_path %}
+{% set folder_name = data_folder_path.rstrip("/").split("/")[-1] %}
+{% if data_folder_action in ("copy", "move") %}
+rc.add_replica("local", "{{ folder_name }}", f"file://{INPUT_DIR}/{{ folder_name }}")
+{% else %}
+rc.add_replica("local", "{{ folder_name }}", "file://{{ data_folder_path }}")
+{% endif %}
+{% endif %}
+
+{% for f in [data_file_1, data_file_2, data_file_3] if f %}
+{% set fname = f.rstrip("/").split("/")[-1] %}
+{% if data_files_action in ("copy", "move") %}
+rc.add_replica("local", "{{ fname }}", f"file://{INPUT_DIR}/{{ fname }}")
+{% else %}
+rc.add_replica("local", "{{ fname }}", "file://{{ f }}")
+{% endif %}
+{% endfor %}
+
+# TODO: add more input files here if needed
+
+# ── 2. Transformation Catalog ─────────────────────────────────────────────────
+tc = TransformationCatalog()
+
+{% if use_docker %}
+wf_container = Container(
+    "wf-container",
+    ContainerType.DOCKER,
+    image=DOCKER_IMAGE,
+    mounts=[f"{BASE_DIR}:/workspace"],
+)
+tc.add_containers(wf_container)
+{% endif %}
+
+def make_tr(name: str, ext: str = "sh") -> Transformation:
+    tr = Transformation(
+        name,
+        site="local",
+        pfn=f"{BIN_DIR}/{name}.{ext}",
+        is_stageable=False,
+    )
+{% if use_docker %}
+    tr.add_profiles(Namespace.PEGASUS, container="wf-container")
+{% endif %}
+    return tr
+
+tc.add_transformations(
+{% set scripts = [bin_script_1, bin_script_2, bin_script_3, bin_script_4, bin_script_5] %}
+{% for s in scripts if s %}
+    make_tr("{{ s.rsplit('.', 1)[0] }}", "{{ s.rsplit('.', 1)[-1] }}"),  # step {{ loop.index }}
+{% endfor %}
+)
+
+# ── 3. Site Catalog ───────────────────────────────────────────────────────────
+sc = SiteCatalog()
+
+local_site = Site("local", arch=Arch.X86_64, os_type=OS.LINUX)
+local_site.add_directories(
+    Directory(Directory.SHARED_SCRATCH, f"{BASE_DIR}/scratch")
+        .add_file_servers(FileServer(f"file://{BASE_DIR}/scratch", Operation.ALL)),
+    Directory(Directory.LOCAL_STORAGE, OUTPUT_DIR)
+        .add_file_servers(FileServer(f"file://{OUTPUT_DIR}", Operation.ALL)),
+)
+
+condor_site = Site("condorpool", arch=Arch.X86_64, os_type=OS.LINUX)
+condor_site.add_profiles(Namespace.PEGASUS, style="condor")
+condor_site.add_profiles(Namespace.CONDOR,  universe="vanilla")
+
+sc.add_sites(local_site, condor_site)
+
+# ── 4. Workflow Jobs ──────────────────────────────────────────────────────────
+wf = Workflow(WORKFLOW_NAME)
+
+def add_resources(job: Job) -> Job:
+    return (
+        job
+        .add_profiles(Namespace.CONDOR,  request_cpus=REQ_CPUS,
+                                         request_memory=REQ_MEM,
+                                         request_disk=REQ_DISK)
+        .add_profiles(Namespace.PEGASUS, max_retries=MAX_RETRIES)
+    )
+
+{% set scripts = [bin_script_1, bin_script_2, bin_script_3, bin_script_4, bin_script_5] %}
+{% for s in scripts if s %}
+{% set base = s.rsplit('.', 1)[0] | replace('-','_') | replace('.','_') %}
+# Step {{ loop.index }} — {{ s }}
+job_{{ base }} = add_resources(
+    Job("{{ s.rsplit('.', 1)[0] }}")
+    # .add_args(...)     TODO: positional args
+    # .add_inputs(...)   TODO: input files
+    # .add_outputs(...)  TODO: output files
+)
+
+{% endfor %}
+
+wf.add_jobs(
+{% for s in scripts if s %}
+{% set base = s.rsplit('.', 1)[0] | replace('-','_') | replace('.','_') %}
+    job_{{ base }},
+{% endfor %}
+)
+
+# ── 5. Write catalogs + workflow ──────────────────────────────────────────────
+rc.write("rc.yml")
+tc.write("tc.yml")
+sc.write("sites.yml")
+wf.write("workflow.yml")
+
+print("✅  Generated: workflow.yml  tc.yml  rc.yml  sites.yml")
+print(f"📂  Input  → {INPUT_DIR}/")
+print(f"📂  Output → {OUTPUT_DIR}/")
+print("\n▶   Submit:")
+print("    pegasus-plan --conf pegasus.conf --dax workflow.yml "
+      "--dir submit --output-site local --submit")

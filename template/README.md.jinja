@@ -1,0 +1,95 @@
+---
+github_owner: "{{ github_owner | replace(' ','-') }}"
+github_repo: "https://github.com/{{ github_owner | replace(' ','-') }}/{{ github_repo }}"
+pegasus_version: "{{ pegasus_version | replace(' ','') }}"
+topics: "{{ topics | replace(' ','') }}"
+license: "{{ license | replace(' ','-') }}"
+last_verified: "{{ last_verified }}"
+{% if image_url %}image: "{{ image_url }}"{% endif %}
+---
+
+# {{ project_name }}
+
+{% if image_url %}
+![Workflow Diagram]({{ image_url }})
+{% endif %}
+
+> {{ description }}
+
+**Author**  : {{ author_name }} <{{ author_email }}>
+**GitHub**  : [https://github.com/{{ github_owner | replace(' ','-') }}/{{ github_repo }}](https://github.com/{{ github_owner | replace(' ','-') }}/{{ github_repo }})
+**License** : {{ license }}
+**Pegasus** : {{ pegasus_version | replace(' ','') }}
+**Verified**: {{ last_verified }}
+
+---
+
+## Project Structure
+
+```
+{{ project_slug }}/
+├── workflow_generator.py
+├── pegasus.conf
+├── {{ project_slug }}.yml        ← project metadata
+{% set scripts = [bin_script_1, bin_script_2, bin_script_3, bin_script_4, bin_script_5] %}
+├── bin/
+{% for s in scripts if s %}
+│   ├── {{ s }}
+{% endfor %}
+{% if use_docker %}
+├── Docker/
+│   ├── Dockerfile
+│   └── requirements.txt
+{% endif %}
+├── data/
+│   ├── input/
+│   └── output/
+{% if include_tests %}
+├── test_workflow.py
+{% endif %}
+└── README.md
+```
+
+---
+
+## How to Run
+
+```bash
+# 1. Edit bin/ scripts  (look for # TODO)
+
+# 2. Generate Pegasus catalog files
+python3 workflow_generator.py
+
+# 3. Plan and submit
+pegasus-plan --conf pegasus.conf --dax workflow.yml \
+             --dir submit --output-site local --submit
+
+# 4. Monitor
+watch -n 5 pegasus-status submit/
+
+# 5. Debug failures
+pegasus-analyzer submit/
+```
+
+{% if use_docker %}
+## Docker
+
+```bash
+docker build \
+  -t {{ docker_registry }}/{{ docker_image_name }}:{{ version }} \
+  -f Docker/Dockerfile .
+
+docker push {{ docker_registry }}/{{ docker_image_name }}:{{ version }}
+```
+{% endif %}
+
+---
+
+## Common Issues
+
+| Error | Fix |
+|---|---|
+| `executable not found` | Check `BIN_DIR` in `workflow_generator.py` |
+| `input file not found` | Check RC entries + `data/input/` |
+| `job held` | Lower `request_memory` |
+| `permission denied` | `chmod +x bin/*` |

@@ -1,0 +1,230 @@
+#!/usr/bin/env python3
+"""
+_tasks.py — Copier post-generation tasks.
+Copier runs this automatically after rendering the template.
+
+Tasks:
+  1. Create bin/ scripts  (.sh or .py with correct template)
+  2. Handle data inputs   (copy / move / register path)
+  3. Git init + remote + optional commit
+  4. Print getting-started guide
+"""
+
+import os, sys, stat, shutil, subprocess, textwrap, datetime
+
+# ── Values injected by Copier via environment / rendered answers ───────────────
+PROJECT_SLUG    = "{{ project_slug }}"
+PROJECT_NAME    = "{{ project_name }}"
+AUTHOR          = "{{ author_name }}"
+GITHUB_OWNER    = "{{ github_owner | replace(' ','-') }}"
+GITHUB_REPO     = "{{ github_repo }}"
+GITHUB_URL      = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}"
+
+# Bin scripts (blank = skip)
+BIN_SCRIPTS = [s for s in [
+    "{{ bin_script_1 }}",
+    "{{ bin_script_2 }}",
+    "{{ bin_script_3 }}",
+    "{{ bin_script_4 }}",
+    "{{ bin_script_5 }}",
+] if s.strip()]
+
+# Data
+DATA_MODE          = "{{ data_input_mode }}"
+DATA_FOLDER_PATH   = "{{ data_folder_path }}"
+DATA_FOLDER_ACTION = "{{ data_folder_action }}"
+DATA_FILES         = [f for f in [
+    "{{ data_file_1 }}",
+    "{{ data_file_2 }}",
+    "{{ data_file_3 }}",
+] if f.strip()]
+DATA_FILES_ACTION  = "{{ data_files_action }}"
+
+# Git
+SETUP_GIT  = "{{ setup_git }}"
+GIT_BRANCH = "{{ git_branch }}"
+
+PROJECT_DIR = os.getcwd()
+BIN_DIR     = os.path.join(PROJECT_DIR, "bin")
+INPUT_DIR   = os.path.join(PROJECT_DIR, "data", "input")
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+def bold(s):  return f"\033[1m{s}\033[0m"
+def green(s): return f"\033[32m{s}\033[0m"
+def yellow(s):return f"\033[33m{s}\033[0m"
+def red(s):   return f"\033[31m{s}\033[0m"
+def cyan(s):  return f"\033[36m{s}\033[0m"
+
+def make_executable(path):
+    m = os.stat(path).st_mode
+    os.chmod(path, m | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+def sh_body(name, step, total):
+    base = os.path.splitext(name)[0]
+    return textwrap.dedent(f"""\
+        #!/bin/bash
+        # ================================================================
+        # {name}   —   Step {step} of {total}
+        # Project: {PROJECT_SLUG}
+        # Args are positional — defined in workflow_generator.py add_args()
+        # ================================================================
+        set -euo pipefail
+        echo "[{base}] started $(date)"
+        # TODO: add your logic here
+        echo "[{base}] done $(date)"
+        """)
+
+def py_body(name, step, total):
+    base = os.path.splitext(name)[0]
+    return textwrap.dedent(f"""\
+        #!/usr/bin/env python3
+        \"\"\"
+        {name}   —   Step {step} of {total}
+        Project: {PROJECT_SLUG}
+        Args are positional — defined in workflow_generator.py add_args()
+        \"\"\"
+        import sys
+
+        def main():
+            print("[{base}] started")
+            # TODO: add your logic here
+            # args = sys.argv[1:]
+            print("[{base}] done")
+
+        if __name__ == "__main__":
+            main()
+        """)
+
+def scan_folder(path):
+    try:
+        items = sorted(os.listdir(path))
+        return [(n, "folder" if os.path.isdir(os.path.join(path, n)) else "file")
+                for n in items]
+    except Exception:
+        return []
+
+def handle_data(src, kind, action, name):
+    dest = os.path.join(INPUT_DIR, name)
+    if action in ("copy", "move") and not os.path.exists(src):
+        print(yellow(f"  ⚠️   source not found, skipping: {src}"))
+        return
+    if action == "copy":
+        if kind == "folder":
+            if os.path.exists(dest): shutil.rmtree(dest)
+            shutil.copytree(src, dest)
+            print(green(f"  📋  copied folder  {src} → data/input/{name}/"))
+        else:
+            shutil.copy2(src, dest)
+            print(green(f"  📋  copied file    {src} → data/input/{name}"))
+    elif action == "move":
+        if kind == "folder":
+            if os.path.exists(dest): shutil.rmtree(dest)
+            shutil.move(src, dest)
+            print(green(f"  🚚  moved folder  {src} → data/input/{name}/"))
+        else:
+            shutil.move(src, dest)
+            print(green(f"  🚚  moved file    {src} → data/input/{name}"))
+    else:
+        print(green(f"  🔗  registered [{kind}] {name} → file://{src}"))
+
+
+print()
+print(bold(cyan("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")))
+print(bold(cyan(f"  🔧  Post-generation tasks for {PROJECT_SLUG}")))
+print(bold(cyan("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1. Create bin/ scripts
+# ─────────────────────────────────────────────────────────────────────────────
+print(f"\n📝  Creating {len(BIN_SCRIPTS)} bin/ script(s) …")
+total = len(BIN_SCRIPTS)
+os.makedirs(BIN_DIR, exist_ok=True)
+
+for i, name in enumerate(BIN_SCRIPTS, 1):
+    ext  = os.path.splitext(name)[1].lower()
+    body = py_body(name, i, total) if ext == ".py" else sh_body(name, i, total)
+    path = os.path.join(BIN_DIR, name)
+    with open(path, "w") as f:
+        f.write(body)
+    make_executable(path)
+    print(green(f"  ✅  bin/{name}"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 2. Handle data inputs
+# ─────────────────────────────────────────────────────────────────────────────
+print(f"\n📂  Handling data  (mode: {DATA_MODE}) …")
+os.makedirs(INPUT_DIR, exist_ok=True)
+
+if DATA_MODE == "folder" and DATA_FOLDER_PATH:
+    abs_src = os.path.abspath(DATA_FOLDER_PATH)
+    name    = os.path.basename(abs_src.rstrip("/\\")) or "data"
+    kind    = "folder" if os.path.isdir(abs_src) else "file"
+
+    if os.path.isdir(abs_src):
+        contents = scan_folder(abs_src)
+        print(yellow(f"  ↳  {len(contents)} item(s) in {abs_src}"))
+        for n, k in contents[:10]:
+            icon = "📁" if k == "folder" else "📄"
+            print(f"     {icon}  {n}")
+        if len(contents) > 10:
+            print(f"     … and {len(contents)-10} more")
+
+    handle_data(abs_src, kind, DATA_FOLDER_ACTION, name)
+
+elif DATA_MODE == "files":
+    for fpath in DATA_FILES:
+        abs_path = os.path.abspath(fpath)
+        kind     = "folder" if os.path.isdir(abs_path) else "file"
+        name     = os.path.basename(abs_path.rstrip("/\\")) or "input"
+        handle_data(abs_path, kind, DATA_FILES_ACTION, name)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. Git setup
+# ─────────────────────────────────────────────────────────────────────────────
+if SETUP_GIT != "no":
+    print(f"\n🐙  Setting up git …")
+    cmds = [
+        ["git", "init", "-b", GIT_BRANCH],
+        ["git", "remote", "add", "origin", GITHUB_URL],
+    ]
+    if SETUP_GIT == "init+commit":
+        cmds += [
+            ["git", "add", "."],
+            ["git", "commit", "-m",
+             f"chore: initial scaffold [{PROJECT_SLUG}] via copier-pegasus-wms"],
+        ]
+    for cmd in cmds:
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=PROJECT_DIR)
+        label = " ".join(cmd[:3])
+        if r.returncode == 0:
+            print(green(f"  ✅  {label}"))
+        else:
+            print(yellow(f"  ⚠️   {label} — {r.stderr.strip()}"))
+    print(f"  Remote  → {GITHUB_URL}")
+    print(f"  Branch  → {GIT_BRANCH}")
+    print(f"  Push    → git push -u origin {GIT_BRANCH}")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. Getting-started guide
+# ─────────────────────────────────────────────────────────────────────────────
+scripts_row = "  ".join(f"bin/{n}" for n in BIN_SCRIPTS)
+git_push    = f"\n║  6. git push -u origin {GIT_BRANCH}" if SETUP_GIT != "no" else ""
+
+print(f"""
+╔══════════════════════════════════════════════════════════════╗
+║  ✅  {PROJECT_SLUG}  ready
+╠══════════════════════════════════════════════════════════════╣
+║  📝  Scripts: {scripts_row}
+║  📂  Data mode: {DATA_MODE}
+║  🏷️   {PROJECT_SLUG}.yml  written
+║  📄  README.md  written
+╠══════════════════════════════════════════════════════════════╣
+║  Next:
+║  1. Edit bin/ scripts  (# TODO sections)
+║  2. python3 workflow_generator.py
+║  3. pegasus-plan --conf pegasus.conf --dax workflow.yml \\
+║       --dir submit --output-site local --submit
+║  4. watch -n 5 pegasus-status submit/
+║  5. copier update   ← to pull template updates later{git_push}
+╚══════════════════════════════════════════════════════════════╝
+""")

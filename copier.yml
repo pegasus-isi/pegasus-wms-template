@@ -1,0 +1,245 @@
+# =============================================================================
+# copier.yml — Pegasus WMS Project Template
+# Copier >= 9.0
+# Usage:
+#   copier copy path/to/copier-pegasus-wms/ my-project/
+#   copier copy gh:YOUR_USER/copier-pegasus-wms  my-project/
+# Update later:
+#   copier update
+# =============================================================================
+
+_subdirectory: template
+_min_copier_version: "9.0"
+_answers_file: ".copier-answers.yml"
+
+# ── Basic info ────────────────────────────────────────────────────────────────
+project_name:
+  type: str
+  help: "Human-readable project name"
+  default: "My Pegasus Workflow"
+
+project_slug:
+  type: str
+  help: "Project folder name (no spaces)"
+  default: "{{ project_name | lower | replace(' ', '-') | replace('_', '-') }}"
+
+description:
+  type: str
+  help: "Short description of the workflow"
+  default: "A Pegasus WMS 5.x scientific workflow"
+
+author_name:
+  type: str
+  help: "Your full name"
+  default: "Your Name"
+
+author_email:
+  type: str
+  help: "Your email address"
+  default: "you@example.com"
+
+version:
+  type: str
+  help: "Project version"
+  default: "0.1.0"
+
+# ── GitHub / metadata ────────────────────────────────────────────────────────
+github_owner:
+  type: str
+  help: "GitHub username or organisation"
+  default: "{{ author_name | lower | replace(' ', '-') }}"
+
+github_repo:
+  type: str
+  help: "GitHub repository name"
+  default: "{{ project_slug }}"
+
+pegasus_version:
+  type: str
+  help: "Pegasus WMS version constraint (e.g. >=5.0.0)"
+  default: ">=5.0.0"
+
+topics:
+  type: str
+  help: "Comma-separated topic tags (e.g. machine-learning,genomics)"
+  default: "scientific-workflow"
+
+license:
+  type: str
+  help: "License (e.g. Apache-2.0, MIT, No-license-available)"
+  default: "Apache-2.0"
+
+image_url:
+  type: str
+  help: "Workflow diagram image URL (leave blank to skip)"
+  default: ""
+
+last_verified:
+  type: str
+  help: "Last verified date"
+  default: "{{ '%Y-%m-%d' | strftime }}"
+
+# ── Bin scripts ───────────────────────────────────────────────────────────────
+bin_script_1:
+  type: str
+  help: "Step 1 bin script name (e.g. preprocess.sh or align.py)"
+  default: "preprocess.sh"
+
+bin_script_2:
+  type: str
+  help: "Step 2 bin script name [leave blank to skip]"
+  default: ""
+
+bin_script_3:
+  type: str
+  help: "Step 3 bin script name [leave blank to skip]"
+  default: ""
+
+bin_script_4:
+  type: str
+  help: "Step 4 bin script name [leave blank to skip]"
+  default: ""
+
+bin_script_5:
+  type: str
+  help: "Step 5 bin script name [leave blank to skip]"
+  default: ""
+
+# ── Data inputs ───────────────────────────────────────────────────────────────
+data_input_mode:
+  type: str
+  help: "Are your inputs in one folder or individual files?"
+  choices:
+    - folder
+    - files
+  default: folder
+
+data_folder_path:
+  type: str
+  help: "[folder mode] Path to your data folder (absolute or relative)"
+  default: ""
+  when: "{{ data_input_mode == 'folder' }}"
+
+data_folder_action:
+  type: str
+  help: "[folder mode] What to do with the folder?"
+  choices:
+    copy: "copy into data/input/ (source kept)"
+    move: "move into data/input/ (source deleted)"
+    no:   "register original path only (nothing copied)"
+  default: copy
+  when: "{{ data_input_mode == 'folder' }}"
+
+data_file_1:
+  type: str
+  help: "[files mode] Input file/folder path 1"
+  default: ""
+  when: "{{ data_input_mode == 'files' }}"
+
+data_file_2:
+  type: str
+  help: "[files mode] Input file/folder path 2 [blank to skip]"
+  default: ""
+  when: "{{ data_input_mode == 'files' }}"
+
+data_file_3:
+  type: str
+  help: "[files mode] Input file/folder path 3 [blank to skip]"
+  default: ""
+  when: "{{ data_input_mode == 'files' }}"
+
+data_files_action:
+  type: str
+  help: "[files mode] Action for ALL inputs"
+  choices:
+    copy: "copy into data/input/ (sources kept)"
+    move: "move into data/input/ (sources deleted)"
+    no:   "register original paths only (nothing copied)"
+  default: copy
+  when: "{{ data_input_mode == 'files' }}"
+
+# ── Execution ─────────────────────────────────────────────────────────────────
+execution_site:
+  type: str
+  help: "Execution site"
+  choices:
+    - local
+    - condorpool
+    - osg
+    - slurm
+    - aws
+  default: local
+
+python_version:
+  type: str
+  help: "Python version"
+  default: "3.11"
+
+request_cpus:
+  type: str
+  help: "CPUs requested per job"
+  default: "2"
+
+request_memory:
+  type: str
+  help: "Memory requested per job (e.g. 2GB)"
+  default: "2GB"
+
+request_disk:
+  type: str
+  help: "Disk requested per job (e.g. 4GB)"
+  default: "4GB"
+
+max_retries:
+  type: int
+  help: "Max retries on job failure"
+  default: 3
+
+# ── Optional features ─────────────────────────────────────────────────────────
+use_docker:
+  type: bool
+  help: "Include Docker support?"
+  default: true
+
+docker_image_name:
+  type: str
+  help: "Docker image name"
+  default: "{{ project_slug }}"
+  when: "{{ use_docker }}"
+
+docker_registry:
+  type: str
+  help: "Docker registry prefix (e.g. docker.io/youruser)"
+  default: "docker.io/{{ github_owner }}"
+  when: "{{ use_docker }}"
+
+include_tests:
+  type: bool
+  help: "Generate test_workflow.py?"
+  default: true
+
+setup_git:
+  type: str
+  help: "Git setup after generation?"
+  choices:
+    init:         "git init + set remote"
+    init+commit:  "git init + set remote + initial commit"
+    no:           "skip git setup"
+  default: init
+
+git_branch:
+  type: str
+  help: "Default branch name"
+  default: "main"
+  when: "{{ setup_git != 'no' }}"
+
+# ── Post-generation tasks ─────────────────────────────────────────────────────
+_tasks:
+  - ["python3", "_tasks.py"]
+
+# Exclude the tasks script from the final project output
+_exclude:
+  - "_tasks.py"
+  - "_tasks.py.jinja"
+  - "copier.yml"
+  - ".copier-answers.yml.jinja"

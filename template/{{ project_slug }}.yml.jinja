@@ -1,0 +1,35 @@
+---
+github_owner: "{{ github_owner | replace(' ','-') }}"
+github_repo: "https://github.com/{{ github_owner | replace(' ','-') }}/{{ github_repo }}"
+pegasus_version: "{{ pegasus_version | replace(' ','') }}"
+topics:
+{% for t in topics.split(',') if t.strip() %}
+  - {{ t.strip() | replace(' ','-') }}
+{% endfor %}
+license: "{{ license | replace(' ','-') }}"
+last_verified: "{{ last_verified }}"
+{% if image_url %}image: "{{ image_url }}"{% endif %}
+---
+# {{ project_slug }}
+
+## Description
+{{ description }}
+
+## File Description
+{% set scripts = [bin_script_1, bin_script_2, bin_script_3, bin_script_4, bin_script_5] %}
+{% for s in scripts if s %}
+* **{{ s }}:** TODO — describe what this script does.
+{% endfor %}
+
+## How to run?
+```bash
+# Clone the repository
+git clone https://github.com/{{ github_owner | replace(' ','-') }}/{{ github_repo }}
+
+# Generate the workflow
+python3 workflow_generator.py
+
+# Plan and submit
+pegasus-plan --conf pegasus.conf --dax workflow.yml \
+  --dir submit --output-site local --submit
+```
