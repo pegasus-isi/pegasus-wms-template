@@ -13,18 +13,18 @@ Then submit:
                  --dir submit --output-site local --submit
 """
 
-import os, sys
+import os, sys, datetime
 
 try:
     from Pegasus.api import (
         Workflow, Job, File,
         ReplicaCatalog, TransformationCatalog, Transformation,
         SiteCatalog, Site, Directory, FileServer, Operation,
-        {% if use_docker %}Container, ContainerType,{% endif %}
+        Container, ContainerType,
         Namespace, Arch, OS,
     )
 except ImportError:
-    sys.exit("❌  pegasus-wms not installed.\n    Run: pip install pegasus-wms")
+    sys.exit("pegasus-wms not installed.\n    Run: pip install pegasus-wms")
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 BASE_DIR   = os.path.abspath(os.path.dirname(__file__))
@@ -33,14 +33,23 @@ OUTPUT_DIR = os.path.join(BASE_DIR, "data", "output")
 BIN_DIR    = os.path.join(BASE_DIR, "bin")
 
 # ── Settings ───────────────────────────────────────────────────────────────────
-WORKFLOW_NAME = "{{ project_slug }}"
-MAX_RETRIES   = {{ max_retries }}
-REQ_CPUS      = "{{ request_cpus }}"
-REQ_MEM       = "{{ request_memory }}"
-REQ_DISK      = "{{ request_disk }}"
-{% if use_docker %}
-DOCKER_IMAGE  = "{{ docker_registry }}/{{ docker_image_name }}:{{ version }}"
+WORKFLOW_NAME   = "{{ project_slug }}"
+CONTAINER_TYPE  = "{{ container_type }}"    # none / docker / singularity
+USE_CONTAINER   = CONTAINER_TYPE != "none"
+{% if container_type == "singularity" %}
+CONTAINER_IMAGE = "{{ singularity_image }}"
+{% else %}
+CONTAINER_IMAGE = "{{ container_registry }}/{{ container_image_name }}:{{ version }}"
 {% endif %}
+MAX_RETRIES = {{ max_retries }}
+REQ_CPUS    = "{{ request_cpus }}"
+REQ_MEM     = "{{ request_memory }}"
+REQ_DISK    = "{{ request_disk }}"
+
+# Remote sites require stageable transformations
+REMOTE_SITES = {"osg", "aws"}
+IS_STAGEABLE = bool({{ execution_sites }} & REMOTE_SITES) if isinstance({{ execution_sites }}, set) else any(s in {{ execution_sites }} for s in REMOTE_SITES)
+TC_SITE      = "local"
 
 # ── 1. Replica Catalog ────────────────────────────────────────────────────────
 rc = ReplicaCatalog()
@@ -68,30 +77,43 @@ rc.add_replica("local", "{{ fname }}", "file://{{ f }}")
 # ── 2. Transformation Catalog ─────────────────────────────────────────────────
 tc = TransformationCatalog()
 
-{% if use_docker %}
+{% if container_type != "none" %}
+{% if container_type == "docker" %}
 wf_container = Container(
     "wf-container",
     ContainerType.DOCKER,
-    image=DOCKER_IMAGE,
+    image=CONTAINER_IMAGE,
     mounts=[f"{BASE_DIR}:/workspace"],
 )
+{% else %}
+wf_container = Container(
+    "wf-container",
+    ContainerType.SINGULARITY,
+    image=CONTAINER_IMAGE,
+    mounts=[f"{BASE_DIR}:/workspace"],
+)
+{% endif %}
 tc.add_containers(wf_container)
 {% endif %}
 
 def make_tr(name: str, ext: str = "sh") -> Transformation:
     tr = Transformation(
         name,
-        site="local",
+        site=TC_SITE,
         pfn=f"{BIN_DIR}/{name}.{ext}",
-        is_stageable=False,
+        is_stageable=IS_STAGEABLE,
     )
-{% if use_docker %}
+{% if container_type != "none" %}
     tr.add_profiles(Namespace.PEGASUS, container="wf-container")
 {% endif %}
+    tr.add_profiles(Namespace.ENV,
+                    PATH=f"{BIN_DIR}:/usr/local/bin:/usr/bin",
+                    PYTHONPATH=BASE_DIR)
     return tr
 
-tc.add_transformations(
 {% set scripts = [bin_script_1, bin_script_2, bin_script_3, bin_script_4, bin_script_5] %}
+{% set outputs = [output_file_1, output_file_2, output_file_3, output_file_4, output_file_5] %}
+tc.add_transformations(
 {% for s in scripts if s %}
     make_tr("{{ s.rsplit('.', 1)[0] }}", "{{ s.rsplit('.', 1)[-1] }}"),  # step {{ loop.index }}
 {% endfor %}
@@ -100,6 +122,7 @@ tc.add_transformations(
 # ── 3. Site Catalog ───────────────────────────────────────────────────────────
 sc = SiteCatalog()
 
+{% if "local" in execution_sites %}
 local_site = Site("local", arch=Arch.X86_64, os_type=OS.LINUX)
 local_site.add_directories(
     Directory(Directory.SHARED_SCRATCH, f"{BASE_DIR}/scratch")
@@ -107,14 +130,68 @@ local_site.add_directories(
     Directory(Directory.LOCAL_STORAGE, OUTPUT_DIR)
         .add_file_servers(FileServer(f"file://{OUTPUT_DIR}", Operation.ALL)),
 )
+{% endif %}
 
+{% if "condorpool" in execution_sites %}
 condor_site = Site("condorpool", arch=Arch.X86_64, os_type=OS.LINUX)
 condor_site.add_profiles(Namespace.PEGASUS, style="condor")
 condor_site.add_profiles(Namespace.CONDOR,  universe="vanilla")
+condor_site.add_profiles(Namespace.DAGMAN,  maxidle="50", maxjobs="100")
+{% endif %}
 
-sc.add_sites(local_site, condor_site)
+{% if "osg" in execution_sites %}
+osg_site = Site("osg", arch=Arch.X86_64, os_type=OS.LINUX)
+osg_site.add_profiles(Namespace.PEGASUS, style="condor")
+osg_site.add_profiles(Namespace.CONDOR,  universe="vanilla")
+osg_site.add_profiles(Namespace.CONDOR,  requirements='OSGVO_OS_STRING == "RHEL 7"')
+osg_site.add_profiles(Namespace.CONDOR,  **{"+ProjectName": "TODO_YOUR_OSG_PROJECT"})
+# TODO: add osg_site scratch/storage directories
+{% endif %}
 
-# ── 4. Workflow Jobs ──────────────────────────────────────────────────────────
+{% if "slurm" in execution_sites %}
+slurm_site = Site("slurm", arch=Arch.X86_64, os_type=OS.LINUX)
+slurm_site.add_profiles(Namespace.PEGASUS, style="ssh", change_dir="true")
+slurm_site.add_profiles(Namespace.PEGASUS, **{"glite-arguments": "--partition=TODO --time=01:00:00"})
+slurm_site.add_profiles(Namespace.ENV,     PEGASUS_HOME="/TODO/path/to/pegasus")
+# TODO: add slurm_site shared scratch directories for your cluster
+{% endif %}
+
+{% if "aws" in execution_sites %}
+aws_site = Site("aws", arch=Arch.X86_64, os_type=OS.LINUX)
+aws_site.add_profiles(Namespace.PEGASUS, style="condor")
+aws_site.add_profiles(Namespace.CONDOR,  universe="vanilla")
+# TODO: configure S3 staging
+# aws_site.add_directories(
+#     Directory(Directory.SHARED_SCRATCH, "s3://your-bucket/scratch")
+#         .add_file_servers(FileServer("s3://your-bucket/scratch", Operation.ALL))
+# )
+{% endif %}
+
+sc.add_sites(
+{% if "local"      in execution_sites %}    local_site,{% endif %}
+{% if "condorpool" in execution_sites %}    condor_site,{% endif %}
+{% if "osg"        in execution_sites %}    osg_site,{% endif %}
+{% if "slurm"      in execution_sites %}    slurm_site,{% endif %}
+{% if "aws"        in execution_sites %}    aws_site,{% endif %}
+)
+
+# ── 4. File Declarations ──────────────────────────────────────────────────────
+# Input files
+{% if data_input_mode == "folder" and data_folder_path %}
+{% set folder_name = data_folder_path.rstrip("/").split("/")[-1] %}
+{{ folder_name | replace("-","_") | replace(".","_") }} = File("{{ folder_name }}")
+{% endif %}
+{% for f in [data_file_1, data_file_2, data_file_3] if f %}
+{% set fname = f.rstrip("/").split("/")[-1] %}
+{{ fname | replace("-","_") | replace(".","_") | replace("/","_") }} = File("{{ fname }}")
+{% endfor %}
+
+# Output files
+{% for out in outputs if out %}
+{{ out.rsplit(".",1)[0] | replace("-","_") | replace(".","_") }}_file = File("{{ out }}")
+{% endfor %}
+
+# ── 5. Workflow Jobs ──────────────────────────────────────────────────────────
 wf = Workflow(WORKFLOW_NAME)
 
 def add_resources(job: Job) -> Job:
@@ -126,15 +203,36 @@ def add_resources(job: Job) -> Job:
         .add_profiles(Namespace.PEGASUS, max_retries=MAX_RETRIES)
     )
 
-{% set scripts = [bin_script_1, bin_script_2, bin_script_3, bin_script_4, bin_script_5] %}
 {% for s in scripts if s %}
-{% set base = s.rsplit('.', 1)[0] | replace('-','_') | replace('.','_') %}
+{% set idx      = loop.index0 %}
+{% set base     = s.rsplit('.', 1)[0] | replace('-','_') | replace('.','_') %}
+{% set tr_name  = s.rsplit('.', 1)[0] %}
+{% set out      = outputs[idx] if idx < outputs|length else "" %}
+{% set prev_out = outputs[idx-1] if idx > 0 and idx-1 < outputs|length else "" %}
+{% set is_final = loop.last %}
 # Step {{ loop.index }} — {{ s }}
 job_{{ base }} = add_resources(
-    Job("{{ s.rsplit('.', 1)[0] }}")
-    # .add_args(...)     TODO: positional args
-    # .add_inputs(...)   TODO: input files
-    # .add_outputs(...)  TODO: output files
+    Job("{{ tr_name }}")
+{% if auto_chain is defined and auto_chain %}
+  {% if idx == 0 %}
+    # .add_inputs(...)   TODO: add first-step input files
+  {% elif prev_out %}
+    .add_inputs({{ prev_out.rsplit(".",1)[0] | replace("-","_") | replace(".","_") }}_file)
+  {% else %}
+    # .add_inputs(...)   TODO: add input files
+  {% endif %}
+  {% if out %}
+    .add_outputs({{ out.rsplit(".",1)[0] | replace("-","_") | replace(".","_") }}_file,
+                 stage_out={{ "True" if is_final else "False" }},
+                 register_replica={{ "True" if is_final else "False" }})
+  {% else %}
+    # .add_outputs(...)  TODO: add output files
+  {% endif %}
+{% else %}
+    # .add_inputs(...)   TODO: add input files
+    # .add_outputs(...)  TODO: add output files
+{% endif %}
+    # .add_args(...)     TODO: add positional arguments
 )
 
 {% endfor %}
@@ -146,15 +244,44 @@ wf.add_jobs(
 {% endfor %}
 )
 
-# ── 5. Write catalogs + workflow ──────────────────────────────────────────────
+# ── 6. Job Dependencies ───────────────────────────────────────────────────────
+{% if auto_chain is defined and auto_chain %}
+{% set active = scripts | select | list %}
+{% for i in range(active | length - 1) %}
+{% set p = active[i].rsplit('.', 1)[0]   | replace('-','_') | replace('.','_') %}
+{% set c = active[i+1].rsplit('.', 1)[0] | replace('-','_') | replace('.','_') %}
+wf.add_dependency(job_{{ p }}, children=[job_{{ c }}])
+{% endfor %}
+{% else %}
+{% set active = scripts | select | list %}
+{% for i in range(active | length - 1) %}
+{% set p = active[i].rsplit('.', 1)[0]   | replace('-','_') | replace('.','_') %}
+{% set c = active[i+1].rsplit('.', 1)[0] | replace('-','_') | replace('.','_') %}
+# wf.add_dependency(job_{{ p }}, children=[job_{{ c }}])  # TODO: uncomment to chain
+{% endfor %}
+{% endif %}
+
+# ── 7. Workflow Metadata ──────────────────────────────────────────────────────
+wf.add_metadata(
+    creator="{{ author_name }}",
+    createdOn=datetime.datetime.now().isoformat(),
+    description="{{ description }}",
+)
+
+# ── 8. Notifications (optional) ───────────────────────────────────────────────
+# from Pegasus.api import Invoke
+# wf.add_notification(Invoke.ON_ERROR,   "/path/to/notify.sh")
+# wf.add_notification(Invoke.ON_SUCCESS, "/path/to/notify.sh")
+
+# ── 9. Write catalogs + workflow ──────────────────────────────────────────────
 rc.write("rc.yml")
 tc.write("tc.yml")
 sc.write("sites.yml")
 wf.write("workflow.yml")
 
-print("✅  Generated: workflow.yml  tc.yml  rc.yml  sites.yml")
-print(f"📂  Input  → {INPUT_DIR}/")
-print(f"📂  Output → {OUTPUT_DIR}/")
-print("\n▶   Submit:")
+print("Generated: workflow.yml  tc.yml  rc.yml  sites.yml")
+print(f"Input  -> {INPUT_DIR}/")
+print(f"Output -> {OUTPUT_DIR}/")
+print("\nSubmit:")
 print("    pegasus-plan --conf pegasus.conf --dax workflow.yml "
       "--dir submit --output-site local --submit")

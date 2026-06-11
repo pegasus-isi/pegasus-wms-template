@@ -102,6 +102,48 @@ def git_available():
 header("🔧  Pegasus WMS — Workflow Setup Wizard")
 
 # ─────────────────────────────────────────────────────────────────────────────
+# SECTION 0 — EXECUTION SITES
+# ─────────────────────────────────────────────────────────────────────────────
+print(bold("⚙️   Section 0 — Execution Sites"))
+print(dim("    Select one or more sites where your workflow jobs will run."))
+print()
+
+SITE_OPTIONS = ["local", "condorpool", "osg", "slurm", "aws"]
+for i, s in enumerate(SITE_OPTIONS, 1):
+    print(f"    {bold(str(i))}.  {s}")
+print()
+
+def ask_sites():
+    while True:
+        raw = ask("Select sites (comma-separated numbers, e.g. 1,2)", default="1")
+        parts = [p.strip() for p in raw.split(",") if p.strip()]
+        selected = []
+        valid = True
+        for p in parts:
+            try:
+                idx = int(p)
+                if 1 <= idx <= len(SITE_OPTIONS):
+                    site = SITE_OPTIONS[idx - 1]
+                    if site not in selected:
+                        selected.append(site)
+                else:
+                    print(red(f"    ✗  '{p}' out of range (1–{len(SITE_OPTIONS)})"))
+                    valid = False
+                    break
+            except ValueError:
+                print(red(f"    ✗  '{p}' is not a number"))
+                valid = False
+                break
+        if valid and selected:
+            return selected
+        if valid:
+            print(red("    ✗  Select at least one site."))
+
+execution_sites = ask_sites()
+print(green(f"    ✓  sites = {', '.join(execution_sites)}"))
+print()
+
+# ─────────────────────────────────────────────────────────────────────────────
 # SECTION 1 — BIN SCRIPTS
 # ─────────────────────────────────────────────────────────────────────────────
 print(bold("📝  Section 1 — Bin Scripts"))
@@ -117,6 +159,36 @@ for i in range(1, num_scripts + 1):
     bin_scripts.append(name)
     print(green(f"    ✓  bin/{name}"))
 print()
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 1b — OUTPUT FILES
+# ─────────────────────────────────────────────────────────────────────────────
+print(bold("📤  Section 1b — Output Files"))
+print(dim("    Declaring outputs enables data-flow chaining, staging, and provenance tracking."))
+print(dim("    Leave blank to fill in manually later."))
+print()
+
+script_outputs = []
+for i, name in enumerate(bin_scripts, 1):
+    base = os.path.splitext(name)[0]
+    out = ask(f"  Output file for step {i} ({name})",
+              default=f"{base}_output.txt", optional=True)
+    script_outputs.append(out)
+    if out:
+        print(green(f"    ✓  {name} → {out}"))
+    else:
+        print(dim(f"    —  {name} → (no output declared, fill in manually)"))
+print()
+
+auto_chain = False
+if len(bin_scripts) > 1 and any(script_outputs):
+    print(f"  {bold('Auto-chain steps?')}")
+    print(dim("    yes → each step's output feeds automatically into the next step's input"))
+    print(dim("    no  → wire inputs/outputs manually (TODO stubs generated)"))
+    print()
+    auto_chain = ask("Auto-chain", choices=["yes", "no"], default="yes") == "yes"
+    print(green(f"    ✓  auto_chain = {auto_chain}"))
+    print()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 2 — DATA INPUTS
@@ -205,6 +277,27 @@ else:
         print(green(f"    ✓  {icon}  {item['kind']}  '{item['name']}'"))
 
 print()
+
+# ─────────────────────────────────────────────────────────────────────────────
+# SECTION 2b — CONTAINER FOLLOW-UP
+# ─────────────────────────────────────────────────────────────────────────────
+CONTAINER_TYPE = "{{cookiecutter.container_type}}"
+
+singularity_image_uri = ""
+if CONTAINER_TYPE == "singularity":
+    print(bold("📦  Section 2b — Singularity / Apptainer Image"))
+    print(dim("    Provide the image URI Pegasus should pull/use at runtime."))
+    print(dim("    Examples:"))
+    print(dim("      docker://youruser/pegasus-workflow:0.1.0  (pull from Docker Hub)"))
+    print(dim("      library://youruser/collection/image:tag   (Sylabs Cloud)"))
+    print(dim("      /path/to/local/image.sif                  (pre-built SIF file)"))
+    print()
+    singularity_image_uri = ask(
+        "Singularity image URI",
+        default="docker://{{cookiecutter.container_registry}}/{{cookiecutter.container_image_name}}:{{cookiecutter.version}}"
+    )
+    print(green(f"    ✓  singularity_image = {singularity_image_uri}"))
+    print()
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION 3 — PROJECT METADATA
@@ -325,20 +418,30 @@ if errors:
 state_path = os.path.join(tempfile.gettempdir(), ".pegasus_cc_state.json")
 with open(state_path, "w") as f:
     json.dump({
-        "bin_scripts":  bin_scripts,
-        "data_entries": data_entries,
-        "data_mode":    data_mode,
-        "metadata":     metadata,
-        "git_config":   git_config,
+        "bin_scripts":          bin_scripts,
+        "script_outputs":       script_outputs,
+        "auto_chain":           auto_chain,
+        "data_entries":         data_entries,
+        "data_mode":            data_mode,
+        "metadata":             metadata,
+        "git_config":           git_config,
+        "execution_sites":      execution_sites,
+        "singularity_image_uri": singularity_image_uri,
     }, f, indent=2)
 
 # ─────────────────────────────────────────────────────────────────────────────
 # SUMMARY
 # ─────────────────────────────────────────────────────────────────────────────
 header("✅  Summary — about to generate")
-print(bold("  Bin scripts:"))
-for i, s in enumerate(bin_scripts, 1):
-    print(f"    {i}.  bin/{s}")
+print(bold("  Execution sites:"))
+print(f"    {', '.join(execution_sites)}")
+print()
+print(bold("  Bin scripts + outputs:"))
+for i, (s, o) in enumerate(zip(bin_scripts, script_outputs + [""] * len(bin_scripts)), 1):
+    arrow = f"  →  {o}" if o else "  →  (no output)"
+    print(f"    {i}.  bin/{s}{arrow}")
+if len(bin_scripts) > 1:
+    print(f"    auto-chain: {auto_chain}")
 print()
 print(bold(f"  Data inputs  (mode: {data_mode}):"))
 for e in data_entries:

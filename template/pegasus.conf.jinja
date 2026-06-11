@@ -1,7 +1,9 @@
 # =============================================================================
 # Pegasus Configuration — {{ project_name }}
+# Docs: https://pegasus.isi.edu/documentation/reference-guide/configuration.html
 # =============================================================================
 
+# ── Catalog locations ─────────────────────────────────────────────────────────
 pegasus.catalog.site=YAML
 pegasus.catalog.site.file=sites.yml
 
@@ -11,7 +13,32 @@ pegasus.catalog.replica.file=rc.yml
 pegasus.catalog.transformation=YAML
 pegasus.catalog.transformation.file=tc.yml
 
+# ── Data staging ──────────────────────────────────────────────────────────────
+# condorio   : Condor I/O — best for condorpool / OSG (default)
+# sharedfs   : Shared filesystem — best for HPC/Slurm clusters
+# nonsharedfs: No shared FS — files transferred explicitly; use for AWS
+{% if "slurm" in execution_sites %}
+pegasus.data.configuration=sharedfs
+{% elif "aws" in execution_sites %}
+pegasus.data.configuration=nonsharedfs
+{% else %}
 pegasus.data.configuration=condorio
+{% endif %}
+
+# ── File cleanup ──────────────────────────────────────────────────────────────
 pegasus.file.cleanup.strategy=InPlace
-pegasus.job.aggregator.seqexec.firstjobfail=true
+
+# ── Integrity checking ────────────────────────────────────────────────────────
+pegasus.integrity.checking=full
+
+# ── Transfer settings ─────────────────────────────────────────────────────────
+pegasus.transfer.links=4
+pegasus.transfer.threads=2
+pegasus.transfer.worker.package=true
+
+# ── Monitoring ────────────────────────────────────────────────────────────────
+pegasus.monitord.encoding=bp
 pegasus.log.default.level=INFO
+
+# ── Job aggregation ───────────────────────────────────────────────────────────
+pegasus.job.aggregator.seqexec.firstjobfail=true

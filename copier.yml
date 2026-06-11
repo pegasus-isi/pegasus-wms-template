@@ -105,6 +105,43 @@ bin_script_5:
   help: "Step 5 bin script name [leave blank to skip]"
   default: ""
 
+# ── Output files (one per step) ───────────────────────────────────────────────
+output_file_1:
+  type: str
+  help: "Output filename for step 1 (e.g. preprocessed.txt) [blank to skip]"
+  default: ""
+  when: "{{ bin_script_1 != '' }}"
+
+output_file_2:
+  type: str
+  help: "Output filename for step 2 [blank to skip]"
+  default: ""
+  when: "{{ bin_script_2 != '' }}"
+
+output_file_3:
+  type: str
+  help: "Output filename for step 3 [blank to skip]"
+  default: ""
+  when: "{{ bin_script_3 != '' }}"
+
+output_file_4:
+  type: str
+  help: "Output filename for step 4 [blank to skip]"
+  default: ""
+  when: "{{ bin_script_4 != '' }}"
+
+output_file_5:
+  type: str
+  help: "Output filename for step 5 [blank to skip]"
+  default: ""
+  when: "{{ bin_script_5 != '' }}"
+
+auto_chain:
+  type: bool
+  help: "Auto-chain steps? (each step's output feeds into the next step's input)"
+  default: true
+  when: "{{ bin_script_2 != '' }}"
+
 # ── Data inputs ───────────────────────────────────────────────────────────────
 data_input_mode:
   type: str
@@ -159,16 +196,18 @@ data_files_action:
   when: "{{ data_input_mode == 'files' }}"
 
 # ── Execution ─────────────────────────────────────────────────────────────────
-execution_site:
+execution_sites:
   type: str
-  help: "Execution site"
+  help: "Execution sites (select all that apply)"
+  multiselect: true
   choices:
     - local
     - condorpool
     - osg
     - slurm
     - aws
-  default: local
+  default:
+    - local
 
 python_version:
   type: str
@@ -195,23 +234,33 @@ max_retries:
   help: "Max retries on job failure"
   default: 3
 
-# ── Optional features ─────────────────────────────────────────────────────────
-use_docker:
-  type: bool
-  help: "Include Docker support?"
-  default: true
-
-docker_image_name:
+# ── Container ─────────────────────────────────────────────────────────────────
+container_type:
   type: str
-  help: "Docker image name"
+  help: "Container runtime for workflow jobs"
+  choices:
+    - none
+    - docker
+    - singularity
+  default: none
+
+container_image_name:
+  type: str
+  help: "Container image name"
   default: "{{ project_slug }}"
-  when: "{{ use_docker }}"
+  when: "{{ container_type != 'none' }}"
 
-docker_registry:
+container_registry:
   type: str
-  help: "Docker registry prefix (e.g. docker.io/youruser)"
+  help: "Registry prefix (e.g. docker.io/youruser  or  library://youruser/collection)"
   default: "docker.io/{{ github_owner }}"
-  when: "{{ use_docker }}"
+  when: "{{ container_type != 'none' }}"
+
+singularity_image:
+  type: str
+  help: "Singularity image URI (e.g. docker://youruser/image:tag  or  /path/to/image.sif)"
+  default: "docker://{{ container_registry }}/{{ container_image_name }}:{{ version }}"
+  when: "{{ container_type == 'singularity' }}"
 
 include_tests:
   type: bool

@@ -1,0 +1,40 @@
+{% if container_type == "singularity" %}
+# =============================================================================
+# Singularity / Apptainer definition file — {{ project_name }}
+#
+# Build:
+#   apptainer build {{ project_slug }}.sif Docker/{{ project_slug }}.def
+#   # or
+#   singularity build {{ project_slug }}.sif Docker/{{ project_slug }}.def
+#
+# Push to Sylabs registry:
+#   singularity push {{ project_slug }}.sif \
+#     library://{{ container_registry }}/{{ container_image_name }}:{{ version }}
+# =============================================================================
+
+Bootstrap: docker
+From: python:{{ python_version }}-slim
+
+%labels
+    Author      {{ author_name }} <{{ author_email }}>
+    Version     {{ version }}
+    Project     {{ project_name }}
+
+%files
+    Docker/requirements.txt /tmp/requirements.txt
+    bin/ /workflow/bin/
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        bash gawk coreutils \
+        && rm -rf /var/lib/apt/lists/*
+    pip install --no-cache-dir -r /tmp/requirements.txt
+    chmod +x /workflow/bin/*
+
+%environment
+    export PATH="/workflow/bin:$PATH"
+    export PYTHONPATH="/workflow"
+
+%runscript
+    exec bash "$@"
+{% endif %}

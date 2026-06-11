@@ -1,0 +1,42 @@
+# =============================================================================
+# Singularity / Apptainer definition file — {{cookiecutter.project_name}}
+#
+# Build:
+#   apptainer build {{cookiecutter.project_slug}}.sif Docker/{{cookiecutter.project_slug}}.def
+#   # or
+#   singularity build {{cookiecutter.project_slug}}.sif Docker/{{cookiecutter.project_slug}}.def
+#
+# Push to registry (Sylabs):
+#   singularity push {{cookiecutter.project_slug}}.sif \
+#     library://{{cookiecutter.container_registry}}/{{cookiecutter.container_image_name}}:{{cookiecutter.version}}
+# =============================================================================
+
+Bootstrap: docker
+From: python:{{cookiecutter.python_version}}-slim
+
+%labels
+    Author      {{cookiecutter.author_name}} <{{cookiecutter.author_email}}>
+    Version     {{cookiecutter.version}}
+    Project     {{cookiecutter.project_name}}
+
+%post
+    apt-get update && apt-get install -y --no-install-recommends \
+        bash gawk coreutils \
+        && rm -rf /var/lib/apt/lists/*
+
+    pip install --no-cache-dir -r /tmp/requirements.txt
+
+%files
+    Docker/requirements.txt /tmp/requirements.txt
+    bin/ /workflow/bin/
+
+%post
+    chmod +x /workflow/bin/*
+    pip install --no-cache-dir -r /tmp/requirements.txt
+
+%environment
+    export PATH="/workflow/bin:$PATH"
+    export PYTHONPATH="/workflow"
+
+%runscript
+    exec bash "$@"

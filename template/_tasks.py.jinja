@@ -13,12 +13,13 @@ Tasks:
 import os, sys, stat, shutil, subprocess, textwrap, datetime
 
 # ── Values injected by Copier via environment / rendered answers ───────────────
-PROJECT_SLUG    = "{{ project_slug }}"
-PROJECT_NAME    = "{{ project_name }}"
-AUTHOR          = "{{ author_name }}"
-GITHUB_OWNER    = "{{ github_owner | replace(' ','-') }}"
-GITHUB_REPO     = "{{ github_repo }}"
-GITHUB_URL      = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}"
+PROJECT_SLUG     = "{{ project_slug }}"
+PROJECT_NAME     = "{{ project_name }}"
+AUTHOR           = "{{ author_name }}"
+GITHUB_OWNER     = "{{ github_owner | replace(' ','-') }}"
+GITHUB_REPO      = "{{ github_repo }}"
+GITHUB_URL       = f"https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}"
+CONTAINER_TYPE   = "{{ container_type }}"
 
 # Bin scripts (blank = skip)
 BIN_SCRIPTS = [s for s in [
@@ -44,9 +45,10 @@ DATA_FILES_ACTION  = "{{ data_files_action }}"
 SETUP_GIT  = "{{ setup_git }}"
 GIT_BRANCH = "{{ git_branch }}"
 
-PROJECT_DIR = os.getcwd()
-BIN_DIR     = os.path.join(PROJECT_DIR, "bin")
-INPUT_DIR   = os.path.join(PROJECT_DIR, "data", "input")
+PROJECT_DIR  = os.getcwd()
+BIN_DIR      = os.path.join(PROJECT_DIR, "bin")
+INPUT_DIR    = os.path.join(PROJECT_DIR, "data", "input")
+SCRATCH_DIR  = os.path.join(PROJECT_DIR, "scratch")
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 def bold(s):  return f"\033[1m{s}\033[0m"
@@ -179,7 +181,16 @@ elif DATA_MODE == "files":
         handle_data(abs_path, kind, DATA_FILES_ACTION, name)
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 3. Git setup
+# 3. Create scratch/ directory (referenced by site catalog)
+# ─────────────────────────────────────────────────────────────────────────────
+os.makedirs(SCRATCH_DIR, exist_ok=True)
+scratch_keep = os.path.join(SCRATCH_DIR, ".gitkeep")
+if not os.path.exists(scratch_keep):
+    open(scratch_keep, "w").close()
+print(green("  ok  scratch/"))
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 4. Git setup
 # ─────────────────────────────────────────────────────────────────────────────
 if SETUP_GIT != "no":
     print(f"\n🐙  Setting up git …")
@@ -205,7 +216,7 @@ if SETUP_GIT != "no":
     print(f"  Push    → git push -u origin {GIT_BRANCH}")
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. Getting-started guide
+# 5. Getting-started guide
 # ─────────────────────────────────────────────────────────────────────────────
 scripts_row = "  ".join(f"bin/{n}" for n in BIN_SCRIPTS)
 git_push    = f"\n║  6. git push -u origin {GIT_BRANCH}" if SETUP_GIT != "no" else ""

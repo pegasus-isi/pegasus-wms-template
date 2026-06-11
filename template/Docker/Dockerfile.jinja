@@ -1,11 +1,11 @@
-{% if use_docker %}
+{% if container_type == "docker" %}
 # =============================================================================
 # Dockerfile — {{ project_name }}
-# Build:  docker build -t {{ docker_registry }}/{{ docker_image_name }}:{{ version }} -f Docker/Dockerfile .
-# Push:   docker push  {{ docker_registry }}/{{ docker_image_name }}:{{ version }}
+# Build:  docker build -t {{ container_registry }}/{{ container_image_name }}:{{ version }} -f Docker/Dockerfile .
+# Push:   docker push  {{ container_registry }}/{{ container_image_name }}:{{ version }}
 # =============================================================================
 
-FROM python:{{ python_version }}-slim
+FROM python:{{ python_version }}-slim AS base
 
 LABEL maintainer="{{ author_name }} <{{ author_email }}>"
 LABEL version="{{ version }}"
@@ -14,8 +14,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bash gawk coreutils \
     && rm -rf /var/lib/apt/lists/*
 
+# ── Build stage: install dependencies ─────────────────────────────────────────
+FROM base AS builder
 COPY Docker/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt
+RUN pip install --no-cache-dir --prefix=/install -r /tmp/requirements.txt
+
+# ── Final stage: lean runtime image ───────────────────────────────────────────
+FROM base
+COPY --from=builder /install /usr/local
 
 WORKDIR /workflow
 COPY bin/ /workflow/bin/
